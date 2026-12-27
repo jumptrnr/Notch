@@ -1,6 +1,7 @@
 #!/bin/bash
 # Exercises the pure logic that is worth pinning down: verification-code extraction against
-# realistic message samples, and the LRC lyric parsing behind the lyrics panel.
+# realistic message samples, the LRC lyric parsing behind the lyrics panel, the library's search
+# ranking, and what the clipboard history keeps.
 #
 # Not a SwiftPM test target: the package is a single executable target, and testing one would mean
 # splitting the app into a library plus a shim. Compiling the handful of files each suite touches
@@ -32,5 +33,13 @@ run_suite codefinder \
 run_suite lyrics \
     Tests/LyricsTests/main.swift \
     "$SRC/LyricsProvider.swift"
+
+run_suite librarysearch \
+    Tests/LibrarySearchTests/main.swift \
+    "$SRC/LibrarySearch.swift"
+
+run_suite clipboard \
+    Tests/ClipboardTests/main.swift \
+    "$SRC/ClipboardHistory.swift"
 
 exit $status

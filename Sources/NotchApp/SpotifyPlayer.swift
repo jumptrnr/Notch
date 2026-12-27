@@ -73,7 +73,7 @@ final class SpotifyPlayer {
     func playlists() async throws -> [Playlist] {
         var out: [Playlist] = []
         var offset = 0
-        while offset < 200 {
+        while offset < 500 {
             let (data, status) = try await send("GET", "me/playlists", query: "limit=50&offset=\(offset)")
             switch status {
             case 200: break
@@ -85,13 +85,52 @@ final class SpotifyPlayer {
             let page = try decoder.decode(PlaylistPage.self, from: data)
             for item in page.items {
                 guard let item else { continue }
-                let image = item.images?.min { ($0.width ?? 0) < ($1.width ?? 0) }?.url ?? ""
-                out.append(Playlist(id: item.id, name: item.name, owner: item.owner?.displayName ?? "", imageURL: image, trackCount: item.tracks?.total ?? 0))
+                out.append(item.playlist)
             }
             if page.next == nil { break }
             offset += 50
         }
         return out
+    }
+
+    /// Everyone's public playlists matching `text`. Ten is the most the search gives an app like
+    /// this one in a single answer.
+    func searchPlaylists(_ text: String) async throws -> [Playlist] {
+        let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        let term = text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+        let (data, status) = try await send("GET", "search", query: "type=playlist&limit=10&q=\(term)")
+        guard status == 200 else { throw SpotifyError.http(status) }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(PlaylistSearch.self, from: data).playlists.items.compactMap { $0?.playlist }
+    }
+
+    /// Makes an empty private playlist in the account. Needs playlist-modify-private, which a
+    /// connection made before Notch asked for it doesn't have.
+    func createPlaylist(named name: String, description: String) async throws -> Playlist {
+        let body = try JSONSerialization.data(withJSONObject: ["name": name, "description": description, "public": false])
+        let (data, status) = try await send("POST", "me/playlists", body: body)
+        guard status == 200 || status == 201 else { throw Self.saveError(status) }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(PlaylistPage.Item.self, from: data).playlist
+    }
+
+    /// Adds up to 100 tracks, Spotify's limit for one request and far more than Notch makes.
+    func addTracks(_ ids: [String], to playlistID: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["uris": ids.prefix(100).map { "spotify:track:\($0)" }])
+        let (_, status) = try await send("POST", "playlists/\(playlistID)/items", body: body)
+        guard status == 200 || status == 201 else { throw Self.saveError(status) }
+    }
+
+    private static func saveError(_ status: Int) -> SpotifyError {
+        status == 403
+            ? .message("Spotify refused. Disconnect and reconnect Spotify in Settings to allow saving playlists.")
+            : .http(status)
+    }
+
+    private struct PlaylistSearch: Decodable {
+        let playlists: PlaylistPage
     }
 
     private struct PlaylistPage: Decodable {
@@ -102,7 +141,17 @@ final class SpotifyPlayer {
             let name: String
             let owner: Owner?
             let images: [PlayerResponse.Image]?
+            /// The same count under its name from before and after Spotify's 2026 rename.
             let tracks: Tracks?
+            let items: Tracks?
+
+            var playlist: Playlist {
+                Playlist(
+                    id: id, name: name, owner: owner?.displayName ?? "",
+                    imageURL: images?.min { ($0.width ?? 0) < ($1.width ?? 0) }?.url ?? "",
+                    trackCount: items?.total ?? tracks?.total ?? 0
+                )
+            }
         }
         /// Spotify leaves null entries for playlists it couldn't load.
         let items: [Item?]
@@ -128,7 +177,7 @@ final class SpotifyPlayer {
         let error: Body
     }
 
-    private func send(_ method: String, _ path: String, query: String? = nil) async throws -> (Data, Int) {
+    private func send(_ method: String, _ path: String, query: String? = nil, body: Data? = nil) async throws -> (Data, Int) {
         guard Date() >= Self.retryAfter else { throw SpotifyError.rateLimited }
         let token = try await auth.validAccessToken()
         var urlString = "https://api.spotify.com/v1/" + path
@@ -138,7 +187,8 @@ final class SpotifyPlayer {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if method != "GET" {
             // Spotify wants a Content-Length even on bodiless PUT/POST.
-            request.httpBody = Data()
+            request.httpBody = body ?? Data()
+            if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         }
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

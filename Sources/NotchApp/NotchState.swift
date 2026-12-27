@@ -4,6 +4,7 @@ enum NotchTab: Hashable {
     case nowPlaying
     case codes
     case shelf
+    case clipboard
     /// A plug-in's tab, by the plug-in's id.
     case plugin(String)
 
@@ -42,10 +43,10 @@ final class NotchState: ObservableObject {
     /// Size of the host window (must contain the tallest open panel with margin).
     private(set) var windowSize: CGSize
 
-    /// Size of the expanded panel as it currently stands. Plug-in tabs always get the tall
-    /// panel: a list of anything needs more than the compact height holds.
+    /// Size of the expanded panel as it currently stands. Plug-in tabs and the clipboard always
+    /// get the tall panel: a list of anything needs more than the compact height holds.
     var openSize: CGSize {
-        guard showLyrics || showSpeakers || showQueue || showBrowser || selectedTab.isPlugin else { return compactOpenSize }
+        guard showLyrics || showSpeakers || showQueue || showBrowser || selectedTab.isPlugin || selectedTab == .clipboard else { return compactOpenSize }
         return CGSize(width: compactOpenSize.width, height: compactOpenSize.height + lyricsHeight)
     }
 

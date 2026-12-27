@@ -1,7 +1,8 @@
 # Notch
 
 A macOS menu-bar companion that lives in the MacBook notch. Hover it to expand. It shows Now
-Playing with lyrics, surfaces verification codes from your inbox, and holds a drop shelf for files.
+Playing with lyrics, surfaces verification codes from your inbox, holds a drop shelf for files, and keeps what you've
+copied.
 
 ## Build and install
 
@@ -98,24 +99,44 @@ again when the track number runs past what was listed. If the group is on a radi
 than its queue, the header says so. Starting a made playlist opens the queue by itself.
 
 **Starting music.** The list button at the bottom right opens the library; with nothing playing,
-the Now Playing tab shows the first few My Sonos items as tiles and a Browse all tile instead.
-The library has a search field, filter chips (My Sonos is everything starred in the Sonos app;
-Sonos playlists; the connected Spotify account's playlists) and a grid of artwork. Pick a group
-in the speaker chip and click a tile; it loads into that group's queue and plays, exactly as the
-Sonos app would start it. Spotify playlists start through the Spotify account linked in the
-Sonos app, so they need neither Spotify Connect nor Premium; listing them does need the playlist
-scopes, which Notch asks for at connect time, so a Spotify connection made with an older build
-has to be redone in Settings for the Spotify chip to appear.
+the Now Playing tab shows a few tiles (what you started lately, then My Sonos) and a Browse all
+tile instead. The library lists the connected Spotify account's playlists, everything starred in
+the Sonos app and Sonos playlists, two to a line, with what you played lately on top. Chips narrow
+it to one source and the sort button switches between the library's own order and A–Z; both are
+remembered. Type to search: words match in any order, ignoring accents, in names and owners, with
+the closest name first. The arrow keys move through the results and Return plays the marked one.
+Search all of Spotify adds public playlists for the same words; it runs only when clicked, to
+stay clear of Spotify's rate limit. Right-click a Spotify playlist to open it in Spotify.
 
-**Making a playlist.** Type a description into the library's search field ("johnny marr plays
-guitar") and press Return, or click the Make a playlist row. Notch sends the prompt to the
-playlist service at play.lysne.com, which asks an AI for songs and confirms each on Spotify;
-songs appear as they are found, then Play loads them into the chosen group's queue through
-the Spotify account linked in the Sonos app. Nothing is written to Spotify. The service limits
+Pick the rooms in the speaker chip and click a playlist; it loads into that group's queue and
+plays, exactly as the Sonos app would start it. Spotify playlists start through the Spotify
+account linked in the Sonos app, so they need neither Spotify Connect nor Premium; listing them
+does need the playlist scopes, which Notch asks for at connect time.
+
+**Making a playlist.** Create in the library opens a page to describe one ("johnny marr plays
+guitar"), choose how many songs, or start from an idea based on what's playing. Command-Return in
+the search field makes one from what's typed there, as does plain Return when nothing matches.
+Notch sends the description to the playlist service at play.lysne.com, which asks an AI for songs
+and confirms each on Spotify; songs appear as they are found. Then click the name to change it and
+take out any song that doesn't belong. Play loads the list into the chosen group's queue through
+the Spotify account linked in the Sonos app. Save to Spotify keeps it as a private playlist in the
+connected account; nothing is written to Spotify otherwise. A Spotify connection made with an older
+build lacks permission to save: disconnect and connect again in Settings once. The list stays
+under Create until you make another or start over. The service limits
 each address to a few playlists a day; a key issued for the app, saved in an owner-only file
 `playlist-generate-key` next to the Spotify token, is sent as `X-Generate-Key` for a larger
 allowance. Sonos doesn't publish the linked Spotify account's number, so Notch reads it off a
 starred Spotify item: star any Spotify playlist or album in the Sonos app once.
+
+## Clipboard
+
+The Clips tab lists what you've copied, newest first: text, links, images and files, with the app
+it came from. Click one to put it back on the clipboard, formatting included; search, or
+right-click to open a link, show a file in Finder or remove an entry. The history is the last 60
+things (or 80 MB), lives in memory only and is gone when Notch quits. Anything a password manager
+marks as concealed or transient is never recorded. The pause button stops recording until you
+resume, across launches too. If macOS asks whether Notch may paste from other apps, allow it, or
+the tab stays empty.
 
 Settings is the gear at the right of the tab bar, and also in the right-click menu. Its Notch
 section has a text size setting (Default, Larger, Largest); every font in the panel scales with
@@ -125,7 +146,7 @@ it and the panel grows to match. It is remembered.
 
 Tabs that only some users have live under `Sources/NotchApp/Plugins/`. A plug-in is one class
 adopting `NotchPlugin`: it says whether it is configured, and supplies a settings section and a
-tab. It can also supply the tab's label, for a reading that belongs in the bar. Until it is set up in Settings its tab doesn't exist, so everyone else sees the same three
+tab. It can also supply the tab's label, for a reading that belongs in the bar. Until it is set up in Settings its tab doesn't exist, so everyone else sees the same four
 tabs as before. To add one, write the class and append it to the list in `AppDelegate`.
 
 Plug-in tabs get the tall panel (the height the lyrics panel opens to). The notch tells each

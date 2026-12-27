@@ -7,6 +7,7 @@ struct NotchRootView: View {
     @ObservedObject var browser: MediaBrowser
     @ObservedObject var lyrics: LyricsProvider
     @ObservedObject var shelf: ShelfModel
+    @ObservedObject var clipboard: ClipboardModel
     @ObservedObject var codes: CodeWatcher
     @ObservedObject var accounts: MailAccountStore
     @ObservedObject var plugins: PluginRegistry
@@ -90,6 +91,8 @@ struct NotchRootView: View {
                     CodesView(watcher: codes, accounts: accounts, openSettings: openSettings)
                 case .shelf:
                     ShelfView(shelf: shelf)
+                case .clipboard:
+                    ClipboardView(clipboard: clipboard)
                 case .plugin(let id):
                     if let plugin = plugins.plugin(id) {
                         plugin.tabView
@@ -113,7 +116,7 @@ struct NotchRootView: View {
         HStack(spacing: 8) {
             HStack(spacing: 2) {
                 tab(.nowPlaying) {
-                    Label("Now Playing", systemImage: "waveform")
+                    Label("Playing", systemImage: "waveform")
                 }
                 tab(.codes) {
                     Label("Codes", systemImage: "key.fill")
@@ -123,6 +126,9 @@ struct NotchRootView: View {
                 }
                 tab(.shelf) {
                     Label("Shelf", systemImage: "tray.fill")
+                }
+                tab(.clipboard) {
+                    Label("Clips", systemImage: "doc.on.clipboard.fill")
                 }
                 ForEach(plugins.activeIDs, id: \.self) { id in
                     if let plugin = plugins.plugin(id) {
@@ -153,6 +159,7 @@ struct NotchRootView: View {
             if value == .codes { codes.enterTab() }
         } label: {
             HStack(spacing: 4) { label() }
+                .lineLimit(1)
                 .labelStyle(TabLabelStyle())
                 .font(.ui(11, weight: selected ? .semibold : .medium))
                 .foregroundStyle(selected ? .white : .white.opacity(0.6))

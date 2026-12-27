@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var browser = MediaBrowser(sonos: sonos, spotify: spotify, media: media)
     private let lyrics = LyricsProvider()
     private let shelf = ShelfModel()
+    private let clipboard = ClipboardModel()
     private let accounts = MailAccountStore()
     private lazy var codes = CodeWatcher(store: accounts)
     private let settingsWindow = SettingsWindow()
@@ -117,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             browser: browser,
             lyrics: lyrics,
             shelf: shelf,
+            clipboard: clipboard,
             codes: codes,
             accounts: accounts,
             plugins: plugins,
@@ -165,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.state?.selectedTab = .codes
         }
         codes.start()
+        clipboard.start()
         LaunchAtLogin.syncOnLaunch()
     }
 
@@ -174,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dragPoll?.invalidate()
         dragPoll = nil
         codes.stop()
+        clipboard.stop()
     }
 
     private func showSettings() {

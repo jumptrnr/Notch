@@ -8,7 +8,7 @@ import SwiftUI
 protocol NotchPlugin: AnyObject {
     /// Stable identity for the tab; also what the logs call it.
     var id: String { get }
-    /// Tab name. Short: the tab bar is 440 points wide and already holds three.
+    /// Tab name. Short: the tab bar is 440 points wide and already holds four.
     var title: String { get }
     /// What the tab shows. Defaults to `title`; a plug-in with a live reading can put it here,
     /// the way a menu bar item would (icon plus a few characters), and the tab stays the size

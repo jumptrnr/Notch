@@ -55,6 +55,7 @@ struct NowPlayingView: View {
 
     /// After starting a list from the browser: the queue is where it went.
     private func openQueue() {
+        browser.page = .library
         withAnimation(NotchState.toggle) {
             showBrowser = false
             showLyrics = false
@@ -156,7 +157,7 @@ struct NowPlayingView: View {
                 }
             }
             if sonos.isEnabled {
-                toggle("list.bullet", on: false, help: "Browse Sonos library", action: openBrowser)
+                toggle("list.bullet", on: false, help: "Find or make a playlist", action: openBrowser)
             }
         }
         .frame(height: 20)
@@ -220,7 +221,7 @@ struct NowPlayingView: View {
     }
 }
 
-/// The Now Playing tab with nothing to show: the first few My Sonos items as tiles, so starting
+/// The Now Playing tab with nothing to show: what was played lately and My Sonos as tiles, so starting
 /// music is one click, and the group they'd start on. Without Sonos it is just the message.
 struct QuickStartView: View {
     @ObservedObject var browser: MediaBrowser
@@ -244,10 +245,10 @@ struct QuickStartView: View {
                 }
                 .frame(height: 18)
                 HStack(alignment: .top, spacing: 10) {
-                    ForEach(browser.favorites.prefix(Self.tiles)) { item in
-                        LibraryTile(title: item.title, subtitle: item.subtitle, artworkURL: item.artworkURL, size: 58,
-                                    starting: browser.startingID == item.id, disabled: browser.startingID != nil) {
-                            browser.play(item) { _ in }
+                    ForEach(browser.quickPicks.prefix(Self.tiles)) { entry in
+                        LibraryTile(title: entry.title, subtitle: entry.subtitle, artworkURL: entry.artworkURL, size: 58,
+                                    starting: browser.startingID == entry.id, disabled: browser.startingID != nil) {
+                            browser.play(entry) { _ in }
                         }
                     }
                     browseAll
@@ -269,10 +270,10 @@ struct QuickStartView: View {
     }
 
     private var caption: String {
-        if browser.favorites.isEmpty {
-            return browser.isLoading ? "Reading the Sonos library…" : "Star things in the Sonos app to start them here"
+        if browser.quickPicks.isEmpty {
+            return browser.isLoading ? "Reading your library…" : "Star things in the Sonos app to start them here"
         }
-        return "Pick something from My Sonos"
+        return "Pick something to start"
     }
 
     private var browseAll: some View {
@@ -289,7 +290,7 @@ struct QuickStartView: View {
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.14)))
                 Text("Browse all")
                     .font(.ui(9, weight: .semibold))
-                Text(browser.favorites.isEmpty ? "My Sonos" : "\(browser.favorites.count) in My Sonos")
+                Text(browser.entries.isEmpty ? "Library" : "\(browser.entries.count) items")
                     .font(.ui(8))
                     .foregroundStyle(.white.opacity(0.5))
                     .lineLimit(1)

@@ -23,27 +23,55 @@ final class PlaylistGenerator: ObservableObject {
         case idle, generating, complete, failed
     }
 
+    /// Whether the finished list has been kept as a playlist in the Spotify account.
+    enum Saving: Equatable {
+        case no, saving, saved, failed(String)
+    }
+
     static let endpoint = URL(string: "https://play.lysne.com/api/generate-playlist")!
     static let songCount = 20
+    static let songCounts = [10, 20, 30]
     private static let keyFile = "playlist-generate-key"
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var prompt = ""
-    @Published private(set) var name = ""
+    /// The AI's name for it, the user's to change once the list is finished.
+    @Published var name = ""
+    /// The description being typed. Kept here so it outlives the panel, which shuts as soon as
+    /// the pointer strays off it.
+    @Published var draft = ""
     @Published private(set) var status = ""
     @Published private(set) var tracks: [GeneratedTrack] = []
     /// How many songs the AI proposed; the found count climbs toward it.
     @Published private(set) var expected = 0
     @Published private(set) var error: String?
+    @Published private(set) var saving = Saving.no
+    /// The playlist made on Spotify for this list. Set before its songs are in, so trying again
+    /// after a failure fills that one instead of making another.
+    private(set) var savedPlaylist: SpotifyPlayer.Playlist?
+    /// Changes with every list, so a save that finishes late can't mark a newer one.
+    private(set) var listID = UUID()
 
     private var task: Task<Void, Never>?
 
-    func generate(_ prompt: String) {
+    /// A description worth sending: a few words, not a letter or two.
+    static func usable(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count >= 3 ? trimmed : nil
+    }
+
+    var canGenerate: Bool { phase != .generating && Self.usable(draft) != nil }
+    /// Once it is on its way to Spotify the list and its name stay as they were sent.
+    var isLocked: Bool { saving == .saving || saving == .saved || savedPlaylist != nil }
+
+    func generate(_ text: String, songCount: Int) {
+        guard phase != .generating, let prompt = Self.usable(text) else { return }
         reset()
         self.prompt = prompt
+        draft = prompt
         phase = .generating
         status = "Asking for songs…"
-        task = Task { await run(prompt) }
+        task = Task { await run(prompt, songCount: songCount) }
     }
 
     func reset() {
@@ -56,9 +84,29 @@ final class PlaylistGenerator: ObservableObject {
         tracks = []
         expected = 0
         error = nil
+        saving = .no
+        savedPlaylist = nil
+        listID = UUID()
     }
 
-    private func run(_ prompt: String) async {
+    func remove(_ track: GeneratedTrack) {
+        guard phase == .complete, !isLocked else { return }
+        tracks.removeAll { $0.id == track.id }
+    }
+
+    // MARK: Saving, driven by the browser
+
+    func saveStarted() { saving = .saving }
+
+    func saveCreated(_ playlist: SpotifyPlayer.Playlist, list: UUID) {
+        if list == listID { savedPlaylist = playlist }
+    }
+
+    func saveFinished(list: UUID, error: String? = nil) {
+        if list == listID { saving = error.map(Saving.failed) ?? .saved }
+    }
+
+    private func run(_ prompt: String, songCount: Int) async {
         var request = URLRequest(url: Self.endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 300
@@ -67,7 +115,7 @@ final class PlaylistGenerator: ObservableObject {
         if let key = SecretFile.read(Self.keyFile) {
             request.setValue(key, forHTTPHeaderField: "X-Generate-Key")
         }
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["prompt": prompt, "songCount": Self.songCount])
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["prompt": prompt, "songCount": songCount])
         do {
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { throw GenerateError.message("No answer from the playlist service.") }
@@ -88,8 +136,9 @@ final class PlaylistGenerator: ObservableObject {
                 if phase != .generating { return }
             }
             throw GenerateError.message("The playlist service stopped before finishing.")
-        } catch is CancellationError {
         } catch {
+            // Stopped: URLSession reports that as its own error, and the state is a newer list's.
+            guard !Task.isCancelled else { return }
             phase = .failed
             self.error = error.localizedDescription
             playlistLog.error("generate failed: \(error.localizedDescription, privacy: .public)")
