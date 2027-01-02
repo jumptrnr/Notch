@@ -166,23 +166,29 @@ final class SonosController: ObservableObject {
     }
 
     /// Reads are polled, so they give up quickly.
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 2
-        config.timeoutIntervalForResource = 3
-        return URLSession(configuration: config)
-    }()
-
+    private let session: URLSession
     /// Changes get longer: a speaker regrouping, or fetching a cloud playlist to queue, can take
     /// several seconds, and one abandoned at 2s may still land, half-done.
-    private let writeSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 20
-        return URLSession(configuration: config)
-    }()
+    private let writeSession: URLSession
+    private let discover: @Sendable () -> [String]
+    private let now: () -> Date
 
-    init() {
+    /// The parameters are for the tests, which stand in for the speakers, the search and the clock.
+    init(
+        configuration: URLSessionConfiguration = .ephemeral,
+        discover: @escaping @Sendable () -> [String] = { SonosController.ssdpDiscover() },
+        now: @escaping () -> Date = { Date() }
+    ) {
+        func session(request: TimeInterval, resource: TimeInterval) -> URLSession {
+            let config = configuration.copy() as! URLSessionConfiguration
+            config.timeoutIntervalForRequest = request
+            config.timeoutIntervalForResource = resource
+            return URLSession(configuration: config)
+        }
+        self.session = session(request: 2, resource: 3)
+        writeSession = session(request: 15, resource: 20)
+        self.discover = discover
+        self.now = now
         // Off until switched on in Settings: the first scan triggers macOS's Local Network prompt,
         // which users without Sonos shouldn't see.
         isEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
@@ -203,7 +209,7 @@ final class SonosController: ObservableObject {
         scanTask = Task { [weak self] in
             defer { self?.scanTask = nil }
             guard let self else { return }
-            var candidates = await Task.detached(priority: .utility) { Self.ssdpDiscover() }.value
+            var candidates = await Task.detached(priority: .utility) { [discover] in discover() }.value
             if let knownSpeaker, !candidates.contains(knownSpeaker) { candidates.append(knownSpeaker) }
             var reached = false
             for ip in candidates {
@@ -236,7 +242,7 @@ final class SonosController: ObservableObject {
                 groups = parsed
                 sonosLog.notice("topology: \(parsed.map(\.label).joined(separator: ", "), privacy: .public)")
             }
-            topologyRefreshedAt = Date()
+            topologyRefreshedAt = now()
             return true
         } catch {
             sonosLog.error("topology from \(ip, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
@@ -247,7 +253,7 @@ final class SonosController: ObservableObject {
     /// Grouping changes whenever someone drags rooms together in the Sonos app, so the topology
     /// is re-read periodically from a known speaker. SSDP runs again only if that speaker is gone.
     private func refreshTopologyIfStale() async {
-        guard Date().timeIntervalSince(topologyRefreshedAt) > 30 else { return }
+        guard now().timeIntervalSince(topologyRefreshedAt) > 30 else { return }
         if let knownSpeaker, await refreshTopology(from: knownSpeaker) { return }
         scan()
     }
@@ -275,7 +281,7 @@ final class SonosController: ObservableObject {
         let order = Dictionary(uniqueKeysWithValues: groups.enumerated().map { ($1.id, $0) })
         let sorted = readings.sorted { order[$0.0.id, default: 0] < order[$1.0.id, default: 0] }
         let lastUsed = lastUsedGroup?.id
-        guard let chosen = sorted.first(where: { $0.1.isPlaying && $0.1.unresponsiveSpeaker == nil })
+        guard let chosen = sorted.first(where: { $0.1.isLive })
             ?? sorted.first(where: { $0.1.isPlaying }) ?? sorted.first(where: { $0.0.id == lastUsed }) ?? sorted.first
         else { return nil }
         return (chosen.0, chosen.1)
@@ -360,7 +366,7 @@ final class SonosController: ObservableObject {
             // reading through that, or the notch would hand the controls to another player. Past
             // a few polls the reading is marked, so the notch says the speaker isn't responding.
             guard group.id == activeGroup?.id, let last = lastActiveReading, last.groupID == group.id,
-                  Date().timeIntervalSince(topologyRefreshedAt) < Self.holdWithoutTopology
+                  now().timeIntervalSince(topologyRefreshedAt) < Self.holdWithoutTopology
             else { return nil }
             activeReadFailures += 1
             var held = last.snapshot
@@ -594,16 +600,10 @@ final class SonosController: ObservableObject {
     }
 
     /// Plays the queue from its `index`th item (1-based).
-    func jump(to index: Int) {
-        Task {
-            do {
-                try await transport("Seek", body: "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>\(index)</Target>")
-                try await play()
-                queueIndex = index
-            } catch {
-                sonosLog.error("jump to \(index) failed: \(error.localizedDescription, privacy: .public)")
-            }
-        }
+    func jump(to index: Int) async throws {
+        try await transport("Seek", body: "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>\(index)</Target>")
+        try await play()
+        queueIndex = index
     }
 
     private func transport(_ action: String, body: String) async throws {
@@ -640,7 +640,7 @@ final class SonosController: ObservableObject {
 
     /// Multicast M-SEARCH for ZonePlayers; answers arrive as unicast on the same socket. Blocking,
     /// so it runs detached. Returns speaker IPs, deduplicated, in the order they answered.
-    private nonisolated static func ssdpDiscover() -> [String] {
+    nonisolated static func ssdpDiscover() -> [String] {
         let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else { return [] }
         defer { close(fd) }

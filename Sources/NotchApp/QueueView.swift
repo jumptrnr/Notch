@@ -4,6 +4,7 @@ import SwiftUI
 /// marked and kept in view, any other a click away.
 struct QueueView: View {
     @ObservedObject var sonos: SonosController
+    let media: MediaController
 
     var body: some View {
         VStack(spacing: 4) {
@@ -61,7 +62,7 @@ struct QueueView: View {
 
     private func row(_ item: SonosQueueItem, current: Bool) -> some View {
         Button {
-            sonos.jump(to: item.index)
+            media.jump(to: item.index)
         } label: {
             HStack(spacing: 8) {
                 Group {

@@ -2,30 +2,6 @@ import AppKit
 import Combine
 import OSLog
 
-/// What one source currently reports.
-struct MediaSnapshot {
-    var title: String
-    var artist: String
-    var isPlaying: Bool
-    var artworkURL: String
-    /// Seconds; nil when the source can't say.
-    var position: Double?
-    var duration: Double
-    /// Shown under the artist: "Spotify · Kitchen", "Sonos · Family Room", "Music".
-    var label: String
-    /// The Spotify Connect device playing, when the account reports one. A Sonos room's name
-    /// when the session is on the speakers, which is what lets the speakers panel open for it.
-    var device: String = ""
-    /// The speaker that has stopped answering, when this is its last reading rather than a live one.
-    var unresponsiveSpeaker: String?
-}
-
-enum MediaSourceKind {
-    case spotifyAPI
-    case sonos
-    case local
-}
-
 /// Reads and controls "Now Playing" from every enabled source and shows the one that is actually
 /// playing: the Spotify account (any Spotify Connect device), Sonos speakers on the LAN (music
 /// started from the Sonos app), and the Spotify or Music app on this Mac. With nothing playing
@@ -40,6 +16,8 @@ final class MediaController: ObservableObject {
     @Published var artwork: NSImage?
     /// Set while the shown track is the last one heard from a speaker that has stopped answering.
     @Published private(set) var unresponsiveSpeaker: String?
+    /// Why the last control pressed did nothing. Goes away once it has been on show for a while.
+    @Published private(set) var commandError: String?
     /// Elapsed seconds into the current track, interpolated between polls so the bar moves smoothly.
     @Published var position: Double = 0
     @Published var duration: Double = 0
@@ -65,6 +43,10 @@ final class MediaController: ObservableObject {
     @Published private(set) var activeSource: MediaSourceKind?
     /// The Spotify app on this Mac is what's showing, so its music can be moved to the speakers.
     var isMacSpotify: Bool { activeSource == .local && activeApp == "Spotify" }
+    private var commandErrorAt = Date.distantPast
+    private var commandErrorDismissal: Task<Void, Never>?
+    /// Counts controls pressed, so one that fails late can't speak over a newer one.
+    private var commandCount = 0
     private var spotifyFailures = 0
     /// The account's player is read at most this often: every 5s with the notch open, every 30s
     /// closed, where only the playing indicator needs it. Every 2s around the clock was ~43,000
@@ -88,6 +70,10 @@ final class MediaController: ObservableObject {
     var isVisible = false {
         didSet {
             guard isVisible, !oldValue else { return }
+            // A failure that came in while the notch was shut still shows, unless it is old news.
+            if commandError != nil {
+                if Date().timeIntervalSince(commandErrorAt) > 60 { commandError = nil } else { dismissCommandErrorLater() }
+            }
             nextSpotifyPoll = .distantPast
             nextLocalPoll = .distantPast
             refresh()
@@ -159,24 +145,9 @@ final class MediaController: ObservableObject {
             // The speakers and the Mac are read on the LAN for free; the account is only needed
             // for what they can't see (a Connect session, a phone), so it isn't asked while
             // either of them is playing.
-            func isLive(_ snapshot: MediaSnapshot?) -> Bool { snapshot?.isPlaying == true && snapshot?.unresponsiveSpeaker == nil }
-            let playingNearby = isLive(sonosReading?.snapshot) || isLive(localReading)
+            let playingNearby = sonosReading?.snapshot.isLive == true || localReading?.isLive == true
             let fromSpotify: MediaSnapshot? = spotify.isConnected && !playingNearby ? await spotifySnapshot() : nil
-            var candidates: [(MediaSourceKind, MediaSnapshot?)] = [
-                (.spotifyAPI, fromSpotify),
-                (.sonos, sonosReading?.snapshot),
-                (.local, localReading),
-            ]
-            // A queue started on the speakers through the account linked in the Sonos app is
-            // reported by the account too. Both are right; the speakers are the one with the
-            // queue, the rooms and the volumes, so they are what's shown.
-            if let viaSonos = candidates[1].1, let viaSpotify = candidates[0].1,
-               viaSonos.title == viaSpotify.title, viaSonos.isPlaying == viaSpotify.isPlaying {
-                candidates.swapAt(0, 1)
-            }
-            let available = candidates.compactMap { kind, snapshot in snapshot.map { (kind, $0) } }
-            guard let (kind, snapshot) = available.first(where: { isLive($0.1) })
-                ?? available.first(where: { $0.1.isPlaying }) ?? available.first else {
+            guard let (kind, snapshot) = MediaSelection.choose(spotify: fromSpotify, sonos: sonosReading?.snapshot, local: localReading) else {
                 note("nothing playing on any source")
                 activeSource = nil
                 clear()
@@ -324,12 +295,12 @@ final class MediaController: ObservableObject {
         switch activeSource {
         case .spotifyAPI:
             optimisticToggle(wasPlaying)
-            remoteCommand { [spotifyPlayer] in
+            remoteCommand(wasPlaying ? .pause : .play) { [spotifyPlayer] in
                 if wasPlaying { try await spotifyPlayer.pause() } else { try await spotifyPlayer.play() }
             }
         case .sonos:
             optimisticToggle(wasPlaying)
-            remoteCommand { [sonos] in
+            remoteCommand(wasPlaying ? .pause : .play) { [sonos] in
                 if wasPlaying { try await sonos.pause() } else { try await sonos.play() }
             }
         case .local, nil:
@@ -339,16 +310,16 @@ final class MediaController: ObservableObject {
 
     func next() {
         switch activeSource {
-        case .spotifyAPI: remoteCommand { [spotifyPlayer] in try await spotifyPlayer.next() }
-        case .sonos: remoteCommand { [sonos] in try await sonos.next() }
+        case .spotifyAPI: remoteCommand(.next) { [spotifyPlayer] in try await spotifyPlayer.next() }
+        case .sonos: remoteCommand(.next) { [sonos] in try await sonos.next() }
         case .local, nil: localCommand("next track")
         }
     }
 
     func previous() {
         switch activeSource {
-        case .spotifyAPI: remoteCommand { [spotifyPlayer] in try await spotifyPlayer.previous() }
-        case .sonos: remoteCommand { [sonos] in try await sonos.previous() }
+        case .spotifyAPI: remoteCommand(.previous) { [spotifyPlayer] in try await spotifyPlayer.previous() }
+        case .sonos: remoteCommand(.previous) { [sonos] in try await sonos.previous() }
         case .local, nil: localCommand("previous track")
         }
     }
@@ -361,12 +332,17 @@ final class MediaController: ObservableObject {
         baseline = (target, Date())
         seekGuardUntil = Date().addingTimeInterval(1.5)
         switch activeSource {
-        case .spotifyAPI: remoteCommand { [spotifyPlayer] in try await spotifyPlayer.seek(to: target) }
-        case .sonos: remoteCommand { [sonos] in try await sonos.seek(to: target) }
+        case .spotifyAPI: remoteCommand(.seek) { [spotifyPlayer] in try await spotifyPlayer.seek(to: target) }
+        case .sonos: remoteCommand(.seek) { [sonos] in try await sonos.seek(to: target) }
         case .local, nil:
             local.seek(to: target, app: localApp)
             nextLocalPoll = Date().addingTimeInterval(1.5)
         }
+    }
+
+    /// Plays the Sonos queue from its `index`th item (1-based).
+    func jump(to index: Int) {
+        remoteCommand(.jump) { [sonos] in try await sonos.jump(to: index) }
     }
 
     /// Flip the button immediately so it doesn't lag the click by a network round trip.
@@ -386,20 +362,42 @@ final class MediaController: ObservableObject {
     }
 
     /// Runs a network command, then re-reads once the player has had a moment to apply it.
-    private func remoteCommand(_ operation: @escaping @MainActor () async throws -> Void) {
+    private func remoteCommand(_ command: PlayerCommand, _ operation: @escaping @MainActor () async throws -> Void) {
+        commandCount += 1
+        let number = commandCount
+        commandErrorDismissal?.cancel()
+        commandError = nil
+        // Named now: by the time a command times out, something else may be showing.
+        let player = activeSource == .sonos ? sonos.activeGroup?.name ?? "Sonos" : "Spotify"
         Task { [weak self] in
             guard let self else { return }
             nextSpotifyPoll = .distantPast
             do {
                 try await operation()
             } catch {
-                spotifyLog.error("command failed: \(error.localizedDescription, privacy: .public)")
+                spotifyLog.error("\(command.rawValue, privacy: .public) on \(player, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                if number == commandCount {
+                    // The button goes back to what the player is really doing.
+                    playGuardUntil = nil
+                    commandError = command.failureMessage(player: player, error: error)
+                    commandErrorAt = Date()
+                    if isVisible { dismissCommandErrorLater() }
+                }
                 if case SpotifyError.premiumRequired = error {
                     spotify.lastError = error.localizedDescription
                 }
             }
             try? await Task.sleep(for: .milliseconds(600))
             refresh()
+        }
+    }
+
+    private func dismissCommandErrorLater() {
+        commandErrorDismissal?.cancel()
+        commandErrorDismissal = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled else { return }
+            self?.commandError = nil
         }
     }
 
