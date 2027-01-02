@@ -1,7 +1,8 @@
 #!/bin/bash
 # Exercises the pure logic that is worth pinning down: verification-code extraction against
 # realistic message samples, the LRC lyric parsing behind the lyrics panel, the library's search
-# ranking, and what the clipboard history keeps.
+# ranking, what the clipboard history keeps, and what the notch shows when a speaker goes silent
+# or a control fails (against stand-in speakers; nothing touches the network).
 #
 # Not a SwiftPM test target: the package is a single executable target, and testing one would mean
 # splitting the app into a library plus a shim. Compiling the handful of files each suite touches
@@ -41,5 +42,16 @@ run_suite librarysearch \
 run_suite clipboard \
     Tests/ClipboardTests/main.swift \
     "$SRC/ClipboardHistory.swift"
+
+run_suite nowplaying \
+    Tests/NowPlayingTests/main.swift \
+    "$SRC/MediaSource.swift" \
+    "$SRC/PlayerCommand.swift" \
+    "$SRC/SonosController.swift" \
+    "$SRC/SonosLibrary.swift" \
+    "$SRC/PlaylistGenerator.swift" \
+    "$SRC/SpotifyPlayer.swift" \
+    "$SRC/SpotifyAuth.swift" \
+    "$SRC/SecretFile.swift"
 
 exit $status

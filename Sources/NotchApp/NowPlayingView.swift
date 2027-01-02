@@ -21,7 +21,7 @@ struct NowPlayingView: View {
                 if showSpeakers, sonos.activeGroup != nil {
                     SpeakersView(sonos: sonos)
                 } else if showQueue, media.activeSource == .sonos {
-                    QueueView(sonos: sonos)
+                    QueueView(sonos: sonos, media: media)
                 } else if showLyrics {
                     LyricsView(media: media, lyrics: lyrics)
                 }
@@ -75,6 +75,13 @@ struct NowPlayingView: View {
                     .font(.ui(11))
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
+                if let warning = media.commandError ?? media.unresponsiveSpeaker.map({ "\($0) isn't responding" }) {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.ui(10, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                        .help(warning)
+                }
             }
             Spacer(minLength: 0)
             controls
