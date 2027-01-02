@@ -25,9 +25,9 @@ cp Info.plist "$STAGE/Contents/Info.plist"
 
 # Sign so the bundle has a stable identity for TCC and Keychain prompts. Ad-hoc by default;
 # set CODESIGN_IDENTITY to a certificate name so rebuilds don't re-prompt for Keychain access.
-codesign --force --sign "${CODESIGN_IDENTITY:--}" "$STAGE" >/dev/null 2>&1 || true
+codesign --force --sign "${CODESIGN_IDENTITY:--}" "$STAGE"
 
-echo "==> Installing to $APP…"
+echo "==> Installing to ${APP}…"
 killall NotchApp >/dev/null 2>&1 || true
 sleep 0.3
 rm -rf "$APP"

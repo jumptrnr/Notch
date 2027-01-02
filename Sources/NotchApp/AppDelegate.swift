@@ -383,9 +383,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let lyricsHeight: CGFloat = (164 * scale).rounded()
         // The window never resizes — it is sized for the panel at its tallest (lyrics out) so
         // that growing the panel is only a layout change inside a window that already fits it.
+        // Whole points only: the notch can be a half-point tall (37.5), and macOS rounds a window
+        // up to whole points, which would centre the content and show a line above the panel.
         let window = CGSize(
-            width: max(compactOpen.width, notchWidth) + 80,
-            height: compactOpen.height + lyricsHeight + 40
+            width: (max(compactOpen.width, notchWidth) + 80).rounded(.up),
+            height: (compactOpen.height + lyricsHeight + 40).rounded(.up)
         )
         return Geometry(
             closed: closed,
