@@ -75,6 +75,12 @@ struct NowPlayingView: View {
                     .font(.ui(11))
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
+                if let speaker = media.unresponsiveSpeaker {
+                    Label("\(speaker) isn't responding", systemImage: "exclamationmark.triangle.fill")
+                        .font(.ui(10, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
             controls

@@ -96,6 +96,9 @@ final class SonosController: ObservableObject {
     private var lastActiveReading: (groupID: String, snapshot: MediaSnapshot)?
     private var activeReadFailures = 0
     private static let readFailuresTolerated = 3
+    /// How recently some speaker must have described the network for a silent one to keep its
+    /// track on screen. Past this it is the network that is gone, not the one speaker.
+    private static let holdWithoutTopology: TimeInterval = 60
     /// The last grouping edit; the next one waits for it.
     private var groupingTail: Task<Void, Never>?
 
@@ -272,7 +275,8 @@ final class SonosController: ObservableObject {
         let order = Dictionary(uniqueKeysWithValues: groups.enumerated().map { ($1.id, $0) })
         let sorted = readings.sorted { order[$0.0.id, default: 0] < order[$1.0.id, default: 0] }
         let lastUsed = lastUsedGroup?.id
-        guard let chosen = sorted.first(where: { $0.1.isPlaying }) ?? sorted.first(where: { $0.0.id == lastUsed }) ?? sorted.first
+        guard let chosen = sorted.first(where: { $0.1.isPlaying && $0.1.unresponsiveSpeaker == nil })
+            ?? sorted.first(where: { $0.1.isPlaying }) ?? sorted.first(where: { $0.0.id == lastUsed }) ?? sorted.first
         else { return nil }
         return (chosen.0, chosen.1)
     }
@@ -353,13 +357,17 @@ final class SonosController: ObservableObject {
         } catch {
             sonosLog.error("\(group.label, privacy: .public) unreachable: \(error.localizedDescription, privacy: .public)")
             // A speaker busy regrouping misses a poll or two. The shown group keeps its last
-            // reading through that, or the notch would hand the controls to another player.
-            if group.id == activeGroup?.id, let last = lastActiveReading, last.groupID == group.id,
-               activeReadFailures < Self.readFailuresTolerated {
-                activeReadFailures += 1
-                return last.snapshot
-            }
-            return nil
+            // reading through that, or the notch would hand the controls to another player. Past
+            // a few polls the reading is marked, so the notch says the speaker isn't responding.
+            guard group.id == activeGroup?.id, let last = lastActiveReading, last.groupID == group.id,
+                  Date().timeIntervalSince(topologyRefreshedAt) < Self.holdWithoutTopology
+            else { return nil }
+            activeReadFailures += 1
+            var held = last.snapshot
+            // Left out so the ticker carries on instead of jumping back to the old position.
+            held.position = nil
+            if activeReadFailures > Self.readFailuresTolerated { held.unresponsiveSpeaker = group.name }
+            return held
         }
     }
 

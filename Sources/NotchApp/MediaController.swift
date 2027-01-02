@@ -16,6 +16,8 @@ struct MediaSnapshot {
     /// The Spotify Connect device playing, when the account reports one. A Sonos room's name
     /// when the session is on the speakers, which is what lets the speakers panel open for it.
     var device: String = ""
+    /// The speaker that has stopped answering, when this is its last reading rather than a live one.
+    var unresponsiveSpeaker: String?
 }
 
 enum MediaSourceKind {
@@ -36,6 +38,8 @@ final class MediaController: ObservableObject {
     @Published var hasTrack: Bool = false
     @Published var activeApp: String = ""
     @Published var artwork: NSImage?
+    /// Set while the shown track is the last one heard from a speaker that has stopped answering.
+    @Published private(set) var unresponsiveSpeaker: String?
     /// Elapsed seconds into the current track, interpolated between polls so the bar moves smoothly.
     @Published var position: Double = 0
     @Published var duration: Double = 0
@@ -155,7 +159,8 @@ final class MediaController: ObservableObject {
             // The speakers and the Mac are read on the LAN for free; the account is only needed
             // for what they can't see (a Connect session, a phone), so it isn't asked while
             // either of them is playing.
-            let playingNearby = sonosReading?.snapshot.isPlaying == true || localReading?.isPlaying == true
+            func isLive(_ snapshot: MediaSnapshot?) -> Bool { snapshot?.isPlaying == true && snapshot?.unresponsiveSpeaker == nil }
+            let playingNearby = isLive(sonosReading?.snapshot) || isLive(localReading)
             let fromSpotify: MediaSnapshot? = spotify.isConnected && !playingNearby ? await spotifySnapshot() : nil
             var candidates: [(MediaSourceKind, MediaSnapshot?)] = [
                 (.spotifyAPI, fromSpotify),
@@ -170,14 +175,15 @@ final class MediaController: ObservableObject {
                 candidates.swapAt(0, 1)
             }
             let available = candidates.compactMap { kind, snapshot in snapshot.map { (kind, $0) } }
-            guard let (kind, snapshot) = available.first(where: { $0.1.isPlaying }) ?? available.first else {
+            guard let (kind, snapshot) = available.first(where: { isLive($0.1) })
+                ?? available.first(where: { $0.1.isPlaying }) ?? available.first else {
                 note("nothing playing on any source")
                 activeSource = nil
                 clear()
                 await sonos.show(nil)
                 return
             }
-            note("\(snapshot.isPlaying ? "playing" : "paused") via \(snapshot.label): \(snapshot.title)")
+            note("\(snapshot.isPlaying ? "playing" : "paused") via \(snapshot.label): \(snapshot.title)\(snapshot.unresponsiveSpeaker.map { " (\($0) not responding)" } ?? "")")
             activeSource = kind
             apply(snapshot)
             // The speakers panel follows what's showing: the Sonos group itself, or the group a
@@ -257,6 +263,7 @@ final class MediaController: ObservableObject {
         hasTrack = false
         isPlaying = false
         activeApp = ""
+        unresponsiveSpeaker = nil
         artwork = nil
         lastArtworkURL = nil
         position = 0
@@ -266,6 +273,7 @@ final class MediaController: ObservableObject {
 
     private func apply(_ snapshot: MediaSnapshot) {
         activeApp = snapshot.label
+        unresponsiveSpeaker = snapshot.unresponsiveSpeaker
         title = snapshot.title
         artist = snapshot.artist
         if let guardUntil = playGuardUntil, Date() < guardUntil {
